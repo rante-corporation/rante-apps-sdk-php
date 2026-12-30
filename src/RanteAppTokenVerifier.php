@@ -140,6 +140,9 @@ final class RanteAppTokenVerifier
         if (!is_array($header)) {
             throw self::invalid('The access token header cannot be read.');
         }
+        if (self::isEventTyp($header['typ'] ?? null)) {
+            throw self::invalid('The token is a Rante lifecycle event, not an access token (typ).');
+        }
         $alg = $header['alg'] ?? null;
         if (!is_string($alg) || !in_array($alg, $this->algorithms, true)) {
             throw self::invalid('The access token is signed with ' . (is_string($alg) ? $alg : 'no algorithm') . ', which is not accepted.');
@@ -363,6 +366,16 @@ final class RanteAppTokenVerifier
     private static function config(string $message): RanteAppsException
     {
         return new RanteAppsException('invalid_configuration', $message);
+    }
+
+    /** Whether a typ is secevent+jwt (a lifecycle event), in any case, with or without the application/ prefix. */
+    private static function isEventTyp(mixed $typ): bool
+    {
+        if (!is_string($typ)) {
+            return false;
+        }
+        $typ = strtolower($typ);
+        return (str_starts_with($typ, 'application/') ? substr($typ, strlen('application/')) : $typ) === 'secevent+jwt';
     }
 
     private static function normalizeAuthority(string $value): string

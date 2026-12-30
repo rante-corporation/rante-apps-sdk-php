@@ -2,8 +2,8 @@
 
 Check, on your server, the access tokens your Rante app's frontend gets from
 [`Rante.getAccessToken()`](https://github.com/rante-corporation/rante-apps-sdk/tree/main/packages/sdk), and find out
-who and which tenant each request is for. Built on [firebase/php-jwt](https://github.com/firebase/php-jwt).
-PHP 8.2 or later, with ext-curl and ext-openssl.
+who and which tenant each request is for; and check the [lifecycle events](#lifecycle-events) Rante sends your app.
+Built on [firebase/php-jwt](https://github.com/firebase/php-jwt). PHP 8.2 or later, with ext-curl and ext-openssl.
 
 What a token contains and what is checked: [docs/tokens.md](https://github.com/rante-corporation/rante-apps-sdk/blob/main/docs/tokens.md).
 The same checks, error codes and test cases exist for [Node.js](https://github.com/rante-corporation/rante-apps-sdk-node),
@@ -81,10 +81,70 @@ every app), `name`, `username` (preferred_username), `email`, `appId` (your clie
 `invalid_configuration` (500). `status()` is that HTTP status and `wwwAuthenticate()` the header value to send with
 it (or `null`).
 
+`verify` refuses a lifecycle event (a token with `typ` `secevent+jwt`) as `invalid_token`: those go to
+`RanteEventVerifier`.
+
+## Lifecycle events
+
+Rante tells your app what happens to it (installed, turned off, uninstalled, ...) by POSTing a signed Security Event
+Token to the event endpoint you register. What each event carries:
+[docs/events.md](https://github.com/rante-corporation/rante-apps-sdk/blob/main/docs/events.md).
+
+```php
+use Rante\Apps\RanteApps;
+use Rante\Apps\RanteEventException;
+use Rante\Apps\RanteEventVerifier;
+
+// Give it a PSR-16 cache so that PHP requests share Rante's event signing keys.
+$events = new RanteEventVerifier(getenv('RANTE_CLIENT_ID'), cache: $psr16Cache);
+
+// POST /rante/events: the body is the token, at most 64 KiB.
+$body = (string) file_get_contents('php://input', false, null, 0, RanteApps::MAX_EVENT_TOKEN_LENGTH + 1);
+try {
+    $event = $events->verify($body);
+    if ($event->type === RanteApps::VERIFY_EVENT_TYPE) {
+        // When you register or check the endpoint: {"challenge":"..."}
+        echo json_encode(RanteEventVerifier::challengeResponse($event));
+        return;
+    }
+    // Retries and resends carry the same $event->id: act once.
+    // $event->type, $event->tenantId, $event->sequence, $event->occurredAt, $event->data
+    http_response_code(202);
+} catch (RanteEventException $error) {
+    http_response_code($error->status()); // 400
+    header('Content-Type: application/json');
+    echo json_encode($error->body()); // {"err":"invalid_request","description":"..."}
+}
+```
+
+`RanteAppEvent` has read-only properties: `id` (jti), `type` (such as `app.uninstalled`, without
+`urn:rante:app-events:`), `tenantId` (tid), `sequence` (seq), `issuedAt` (iat), `occurredAt` (toe, both
+`DateTimeImmutable` in UTC) and `data` (the event's JSON object, as an array).
+
+Named constructor arguments:
+
+| Argument | Default | |
+|---|---|---|
+| `appId` | (required, first) | Your app's Application (client) ID: events for another app are refused. |
+| `jwksUrl` | `https://api.rante.com/api/v1/app-events/keys` | http is accepted for localhost only, for tests. |
+| `issuer` | `https://api.rante.com/app-events` | The exact `iss` of every event. |
+| `maxAge` | `300` | Seconds after `iat` an event is accepted. |
+| `clockSkew` | `60` | Seconds an `iat` may be in the future. |
+| `timeout` | `5.0` | Seconds for each key fetch. |
+| `httpClient` | cURL | A `Rante\Apps\Http\HttpClient`, for proxies or tests. |
+| `cache` | none | A PSR-16 cache for the keys, shared between requests. |
+| `clock` | `microtime(true)` | A `Closure` returning the Unix time in seconds, for tests. |
+
+Keys are kept 10 minutes; an unknown `kid` fetches them again at most once every 30 seconds. `verify` throws
+`RanteEventException` with `err`, the RFC 8935 code to answer with in a 400 (`invalid_request`, `invalid_key`,
+`authentication_failed`, `invalid_issuer` or `invalid_audience`), `description()`, and `body()`, the JSON object to
+send. A failed key fetch is `invalid_key`, so Rante delivers the event again later.
+
 ## Example
 
 [examples/builtin-server](examples/builtin-server) is a complete external app on PHP's built-in server: a page that
-asks Rante for a token and an `/api/me` endpoint that checks it.
+asks Rante for a token, an `/api/me` endpoint that checks it, and `/rante/events`, which receives the app's lifecycle
+events.
 
 ```bash
 composer install
@@ -101,8 +161,9 @@ composer install
 composer test
 ```
 
-`tests/conformance/tokens.json` is a copy of
-[conformance/tokens.json](https://github.com/rante-corporation/rante-apps-sdk/blob/main/conformance/tokens.json): the
+`tests/conformance/tokens.json` and `tests/conformance/events.json` are copies of
+[conformance/tokens.json](https://github.com/rante-corporation/rante-apps-sdk/blob/main/conformance/tokens.json) and
+[conformance/events.json](https://github.com/rante-corporation/rante-apps-sdk/blob/main/conformance/events.json): the
 cases every server SDK passes. The tests sign them with keys generated for the run and answer the key requests in
 process; nothing leaves the machine.
 
