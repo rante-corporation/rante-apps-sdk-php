@@ -14,4 +14,19 @@ final class RanteApps
 
     /** The Content-Security-Policy directive an external app's pages send so that only Rante can frame them. */
     public const FRAME_ANCESTORS = 'frame-ancestors https://portal.rante.com';
+
+    /** Where Rante publishes the keys that sign lifecycle events. */
+    public const DEFAULT_EVENTS_JWKS_URL = 'https://api.rante.com/api/v1/app-events/keys';
+
+    /** The iss of every lifecycle event. */
+    public const DEFAULT_EVENTS_ISSUER = 'https://api.rante.com/app-events';
+
+    /** The prefix of every event type in the events claim; RanteAppEvent::$type is the rest. */
+    public const EVENT_TYPE_PREFIX = 'urn:rante:app-events:';
+
+    /** The type of the event Rante sends to check an event endpoint; answer it with RanteEventVerifier::challengeResponse(). */
+    public const VERIFY_EVENT_TYPE = 'app.events.verify';
+
+    /** The longest event token accepted, in characters. */
+    public const MAX_EVENT_TOKEN_LENGTH = 65536;
 }
